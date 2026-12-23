@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using LinkSafetyChecker.Interfaces;
 using LinkSafetyChecker.Models;
+using LinkSafetyChecker.Security;
 
 namespace LinkSafetyChecker.Services;
 
@@ -12,19 +13,13 @@ public partial class UrlHeuristicChecker : IHeuristicChecker
         ".top", ".xyz", ".work", ".click", ".gq", ".cf", ".tk", ".ml", ".fit", ".rest", ".monster"
     };
 
-    private static readonly string[] TargetedBrands =
-    [
-        "paypal", "apple", "microsoft", "google", "netflix", "amazon", "chase", "wellsfargo",
-        "bankofamerica", "coinbase", "binance", "metamask", "facebook", "instagram"
-    ];
-
     [GeneratedRegex(@"^(\d{1,3}\.){3}\d{1,3}$")]
     private static partial Regex Ipv4Regex();
 
     public HeuristicResult Analyze(Uri uri)
     {
         var result = new HeuristicResult();
-        var host = uri.Host.ToLowerInvariant();
+        var host = uri.IdnHost.ToLowerInvariant();
 
         // 1. Check for Punycode / IDN Homoglyph attack
         if (host.StartsWith("xn--") || host.Contains(".xn--"))
@@ -59,34 +54,24 @@ public partial class UrlHeuristicChecker : IHeuristicChecker
             result.Warnings.Add($"Excessive subdomain nesting ({parts.Length} levels). Common tactic to obscure true destination domain.");
         }
 
-        // 5. Brand Keyword in Subdomain or Path on Unrelated Domain
-        var secondLevelDomain = GetRegistrableDomain(host);
-        foreach (var brand in TargetedBrands)
+        // 5. Brand name in the host or a login-style path on a domain the brand does not own
+        var hostBrand = BrandMatcher.FindImpersonatedBrand(host);
+        var brand = hostBrand ?? BrandMatcher.FindBrandInLoginPath(uri);
+        if (brand != null)
         {
-            // If the host or path contains the brand, but the main domain is not the brand's official domain
-            var containsBrandInSubdomain = host.Contains(brand) && !secondLevelDomain.Contains(brand);
-            var containsBrandInPath = uri.AbsolutePath.Contains(brand, StringComparison.OrdinalIgnoreCase) && !secondLevelDomain.Contains(brand);
+            result.HasBrandKeywordsInSubdomain = true;
+            result.Warnings.Add($"High-value brand keyword '{brand}' found in {(hostBrand != null ? "hostname" : "URL path")}, but '{DomainHelper.GetRegistrableDomain(host)}' is not an official {brand} domain.");
+        }
 
-            if (containsBrandInSubdomain || containsBrandInPath)
-            {
-                result.HasBrandKeywordsInSubdomain = true;
-                result.Warnings.Add($"High-value brand keyword '{brand}' found in {(containsBrandInSubdomain ? "subdomain" : "URL path")} on unrelated root domain '{secondLevelDomain}'.");
-                break;
-            }
+        // 6. "https://paypal.com@evil.com" really opens evil.com
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            result.HasEmbeddedCredentials = true;
+            var userName = Uri.UnescapeDataString(uri.UserInfo.Split(':')[0]);
+            result.HasDeceptiveUserInfo = userName.Contains('.') && DomainHelper.HasKnownTld(userName.Split('/')[0]);
+            result.Warnings.Add($"The text before '@' in this link is not the website. The real destination is '{host}'.");
         }
 
         return result;
-    }
-
-    private static string GetRegistrableDomain(string host)
-    {
-        var parts = host.Split('.');
-        if (parts.Length <= 2)
-        {
-            return host;
-        }
-
-        // Return last two segments (e.g. example.com or attacker.net)
-        return $"{parts[^2]}.{parts[^1]}";
     }
 }

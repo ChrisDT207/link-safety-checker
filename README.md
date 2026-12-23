@@ -23,7 +23,10 @@ A native, high-performance desktop security application built with **C# (.NET 9 
    - Punycode / Cyrillic IDN homoglyph spoofing (`xn--`).
    - Numerical raw IP hostnames.
    - High-abuse / disposable TLD tracking (`.top`, `.xyz`, `.work`, `.click`, `.gq`, etc.).
-   - Brand keyword spoofing in subdomains or path segments.
+   - Brand impersonation in the domain, subdomains or login-style paths, using an embedded copy of the [Public Suffix List](https://publicsuffix.org) to find the real owner of a domain.
+   - Fake websites placed before an `@` (`https://paypal.com@evil.com`).
+   - Links that download a program or archive instead of opening a page.
+   - Pages that could not be loaded are reported as "Couldn't verify" rather than safe.
 
 4. **External Threat Intelligence & RDAP/WHOIS**:
    - **Google Safe Browsing v4**: Detects known malware, social engineering, and unwanted software.
@@ -77,7 +80,7 @@ Alternatively, set environment variables:
 ```bash
 dotnet test
 ```
-*(36 automated tests covering SSRF, AngleSharp DOM analysis, iframe whitelisting, heuristics, and scoring)*
+*(Automated tests covering SSRF, AngleSharp DOM analysis, iframe whitelisting, brand and domain checks, downloads, WHOIS, and scoring)*
 
 ### Rebuilding the Single-File Executable
 Run the included build script:

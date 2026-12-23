@@ -45,7 +45,13 @@ public class ScoringEngine : IScoringEngine
         // 2. DOM Inspection Findings
         if (domResult.IsAnalyzed)
         {
-            foreach (var finding in domResult.Findings)
+            // One habit repeated across a page is one signal, so it must not sink the score on its own.
+            // Critical findings may count twice.
+            var countedFindings = domResult.Findings
+                .GroupBy(f => f.FindingType)
+                .SelectMany(g => g.Take(g.First().Severity == RiskSeverity.Critical ? 2 : 1));
+
+            foreach (var finding in countedFindings)
             {
                 int penalty = finding.FindingType switch
                 {
@@ -56,6 +62,7 @@ public class ScoringEngine : IScoringEngine
                     "META_REFRESH_EXTERNAL_REDIRECT" => 20,
                     "INSECURE_FORM_SUBMISSION" => 15,
                     "HIDDEN_REDIRECT_TARGET" => 10,
+                    "MISMATCHED_ANCHOR_TEXT" => 10,
                     "SOCIAL_ENGINEERING_PANIC_LANGUAGE" => 10,
                     _ => 5
                 };
@@ -98,11 +105,37 @@ public class ScoringEngine : IScoringEngine
         {
             deductions.Add(new ScoreDeduction
             {
-                Reason = "Heuristics: Known brand name detected in subdomain/path on unrelated root domain",
+                Reason = "Heuristics: Known brand name used in the address of a site that brand does not own",
                 PointsDeducted = 25,
                 Severity = RiskSeverity.High
             });
             currentScore -= 25;
+        }
+
+        if (heuristicResult.HasBrandKeywordsInSubdomain && domResult.PasswordFieldsFound > 0)
+        {
+            deductions.Add(new ScoreDeduction
+            {
+                Reason = "Phishing: Page asks for a password on an address that imitates a known brand",
+                PointsDeducted = 30,
+                Severity = RiskSeverity.Critical
+            });
+            currentScore -= 30;
+        }
+
+        if (heuristicResult.HasEmbeddedCredentials)
+        {
+            var isDeceptive = heuristicResult.HasDeceptiveUserInfo;
+            var penalty = isDeceptive ? 55 : 20;
+            deductions.Add(new ScoreDeduction
+            {
+                Reason = isDeceptive
+                    ? "Heuristics: Address shows a fake website before '@' to hide the real destination"
+                    : "Heuristics: Address contains a user name before '@', which can hide the real destination",
+                PointsDeducted = penalty,
+                Severity = isDeceptive ? RiskSeverity.Critical : RiskSeverity.Medium
+            });
+            currentScore -= penalty;
         }
 
         if (heuristicResult.HasSuspiciousTld)
@@ -151,20 +184,32 @@ public class ScoringEngine : IScoringEngine
             currentScore -= 10;
         }
 
-        // 6. Network/Fetch Failure
-        if (!fetchResult.Success && !string.IsNullOrEmpty(fetchResult.ErrorMessage))
+        // 6. Downloads
+        if (fetchResult.DownloadKind is DownloadKind.Program or DownloadKind.Archive)
         {
-            var isSecurityBlocked = fetchResult.ErrorMessage.Contains("Security Exception", StringComparison.OrdinalIgnoreCase) ||
-                                    fetchResult.ErrorMessage.Contains("SSRF", StringComparison.OrdinalIgnoreCase);
+            var isProgram = fetchResult.DownloadKind == DownloadKind.Program;
+            var penalty = isProgram ? 40 : 20;
+            deductions.Add(new ScoreDeduction
+            {
+                Reason = isProgram
+                    ? "Download: This link downloads a program instead of opening a web page"
+                    : "Download: This link downloads an archive, whose contents were not checked",
+                PointsDeducted = penalty,
+                Severity = isProgram ? RiskSeverity.High : RiskSeverity.Medium
+            });
+            currentScore -= penalty;
+        }
 
-            var penalty = isSecurityBlocked ? 60 : 15;
+        // 7. Links into private or internal networks
+        if (!fetchResult.Success && IsSecurityBlocked(fetchResult))
+        {
             deductions.Add(new ScoreDeduction
             {
                 Reason = $"Connection: {fetchResult.ErrorMessage}",
-                PointsDeducted = penalty,
-                Severity = isSecurityBlocked ? RiskSeverity.Critical : RiskSeverity.Medium
+                PointsDeducted = 60,
+                Severity = RiskSeverity.Critical
             });
-            currentScore -= penalty;
+            currentScore -= 60;
         }
 
         // Context-aware institutional protection:
@@ -175,7 +220,7 @@ public class ScoringEngine : IScoringEngine
         if (isInstitutional)
         {
             var hasCriticalThreats = deductions.Any(d => d.Severity == RiskSeverity.Critical);
-            if (!hasCriticalThreats && currentScore < 85)
+            if (!hasCriticalThreats && fetchResult.DownloadKind == DownloadKind.None && currentScore < 85)
             {
                 currentScore = 85;
             }
@@ -185,7 +230,16 @@ public class ScoringEngine : IScoringEngine
         safetyScore.Score = Math.Clamp(currentScore, 0, 100);
         safetyScore.Deductions = deductions;
 
-        if (safetyScore.Score >= 85)
+        var unverifiedReason = GetUnverifiedReason(fetchResult);
+        safetyScore.IsVerified = unverifiedReason == null;
+
+        if (safetyScore.Score >= 85 && unverifiedReason != null)
+        {
+            // Finding nothing wrong means little when the page was never seen
+            safetyScore.Rating = "Unverified";
+            safetyScore.Summary = $"Couldn't verify this link: {unverifiedReason} Treat it with care.";
+        }
+        else if (safetyScore.Score >= 85)
         {
             safetyScore.Rating = "Safe";
             if (isInstitutional && deductions.Count > 0)
@@ -202,7 +256,7 @@ public class ScoringEngine : IScoringEngine
         else if (safetyScore.Score >= 50)
         {
             safetyScore.Rating = "Suspicious";
-            safetyScore.Summary = "Caution advised: Detected structural anomalies, hidden elements, or newly registered domain signatures.";
+            safetyScore.Summary = "Caution advised: One or more warning signs were found. See the deductions below.";
         }
         else
         {
@@ -211,5 +265,34 @@ public class ScoringEngine : IScoringEngine
         }
 
         return safetyScore;
+    }
+
+    private static bool IsSecurityBlocked(HttpFetchResult fetchResult) =>
+        fetchResult.ErrorMessage != null &&
+        (fetchResult.ErrorMessage.Contains("Security Exception", StringComparison.OrdinalIgnoreCase) ||
+         fetchResult.ErrorMessage.Contains("SSRF", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Explains why the real page was never inspected, or returns null if it was.</summary>
+    private static string? GetUnverifiedReason(HttpFetchResult fetchResult)
+    {
+        if (!fetchResult.Success)
+        {
+            return fetchResult.ErrorMessage ?? "The page could not be loaded.";
+        }
+
+        if (fetchResult.StatusCode is < 200 or >= 300)
+        {
+            return $"The site answered with HTTP {fetchResult.StatusCode} instead of the page.";
+        }
+
+        // 202 is what several bot-protection services send in place of the real page
+        if (fetchResult.StatusCode is 202 or 204 || fetchResult.IsEmptyPage)
+        {
+            return "The site did not return a page to inspect.";
+        }
+
+        return fetchResult.DownloadKind == DownloadKind.Document
+            ? $"It opens a file ({fetchResult.ContentType}) that this app cannot inspect."
+            : null;
     }
 }

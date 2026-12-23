@@ -149,7 +149,7 @@ export default function ApiConfigModal({
             </div>
 
             {vtTest && (
-              <div className={`test-feedback ${vtTest.success ? 'feedback-success' : 'feedback-error'}`}>
+              <div className={`test-feedback ${vtTest.loading ? '' : vtTest.success ? 'feedback-success' : 'feedback-error'}`}>
                 {vtTest.message}
               </div>
             )}
@@ -207,7 +207,7 @@ export default function ApiConfigModal({
             </div>
 
             {gsbTest && (
-              <div className={`test-feedback ${gsbTest.success ? 'feedback-success' : 'feedback-error'}`}>
+              <div className={`test-feedback ${gsbTest.loading ? '' : gsbTest.success ? 'feedback-success' : 'feedback-error'}`}>
                 {gsbTest.message}
               </div>
             )}

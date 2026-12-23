@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using LinkSafetyChecker.Configuration;
 using LinkSafetyChecker.Interfaces;
 using LinkSafetyChecker.Models;
+using LinkSafetyChecker.Security;
 using Microsoft.Extensions.Logging;
 
 namespace LinkSafetyChecker.Services.Reputation;
@@ -34,8 +35,15 @@ public class WhoisChecker : IReputationApiChecker
             ProviderName = ProviderName
         };
 
-        var host = uri.Host.ToLowerInvariant();
-        var domain = ExtractRootDomain(host);
+        if (uri.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6)
+        {
+            result.IsChecked = true;
+            result.ThreatType = "UNKNOWN";
+            result.StatusMessage = "The link uses an IP address, so there is no domain registration to look up.";
+            return result;
+        }
+
+        var domain = DomainHelper.GetRegistrableDomain(uri.IdnHost, includePrivate: false);
 
         try
         {
@@ -46,12 +54,17 @@ public class WhoisChecker : IReputationApiChecker
 
             using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl);
             request.Headers.Add("Accept", "application/json");
+            // rdap.org answers 403 to requests without a User-Agent
+            request.Headers.Add("User-Agent", "Mozilla/5.0 (compatible; RdapClient/1.0)");
 
             using var response = await _httpClient.SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 result.IsChecked = true;
-                result.StatusMessage = $"Registration data query completed with HTTP {(int)response.StatusCode}";
+                result.ThreatType = "UNKNOWN";
+                result.StatusMessage = response.StatusCode == System.Net.HttpStatusCode.NotFound
+                    ? $"No public registration data is available for '{domain}'."
+                    : $"Registration lookup failed (HTTP {(int)response.StatusCode}).";
                 result.Details["Domain"] = domain;
                 return result;
             }
@@ -110,26 +123,18 @@ public class WhoisChecker : IReputationApiChecker
             }
             else
             {
-                result.StatusMessage = $"Domain registration records active for '{domain}'.";
+                result.ThreatType = "UNKNOWN";
+                result.StatusMessage = $"The registration date of '{domain}' is not published.";
             }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "WHOIS / RDAP lookup failed for domain: {Domain}", domain);
-            result.IsChecked = false;
-            result.StatusMessage = $"WHOIS query skipped: {ex.Message}";
+            result.IsChecked = true;
+            result.ThreatType = "UNKNOWN";
+            result.StatusMessage = $"Registration lookup failed: {ex.Message}";
         }
 
         return result;
-    }
-
-    private static string ExtractRootDomain(string host)
-    {
-        var parts = host.Split('.');
-        if (parts.Length <= 2)
-        {
-            return host;
-        }
-        return $"{parts[^2]}.{parts[^1]}";
     }
 }

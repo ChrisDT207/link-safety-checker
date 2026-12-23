@@ -48,6 +48,7 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <EmbeddedResource Include="wwwroot\**" />
+    <EmbeddedResource Include="Data\public_suffix_list.dat" LogicalName="public_suffix_list.dat" />
   </ItemGroup>
 
   <Target Name="EnsureNpmInstall" BeforeTargets="BuildReactClient" Condition="Exists('client\package.json') And !Exists('client\node_modules')">

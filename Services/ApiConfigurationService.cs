@@ -252,7 +252,7 @@ public class ApiConfigurationService : IApiConfigurationService
             return new TestApiKeyResponse
             {
                 Success = true,
-                Provider = "Google Safe Browsing",
+                Provider = "GoogleSafeBrowsing",
                 StatusMessage = "Online: Google Safe Browsing API key authenticated successfully (HTTP 200)."
             };
         }
@@ -262,7 +262,7 @@ public class ApiConfigurationService : IApiConfigurationService
             return new TestApiKeyResponse
             {
                 Success = false,
-                Provider = "Google Safe Browsing",
+                Provider = "GoogleSafeBrowsing",
                 StatusMessage = $"Validation failed: HTTP {(int)response.StatusCode}. Verify key and confirm 'Safe Browsing API' is enabled in Google Cloud Console."
             };
         }
@@ -270,7 +270,7 @@ public class ApiConfigurationService : IApiConfigurationService
         return new TestApiKeyResponse
         {
             Success = false,
-            Provider = "Google Safe Browsing",
+            Provider = "GoogleSafeBrowsing",
             StatusMessage = $"Google Safe Browsing responded with HTTP {(int)response.StatusCode} ({response.ReasonPhrase})."
         };
     }

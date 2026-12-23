@@ -12,4 +12,10 @@ public class HttpFetchResult
     public List<string> RedirectChain { get; set; } = [];
     public Dictionary<string, string> Headers { get; set; } = [];
     public string? ErrorMessage { get; set; }
+
+    /// <summary>Set when the link downloads a file instead of opening a page. The file itself is not fetched.</summary>
+    public DownloadKind DownloadKind { get; set; }
+
+    /// <summary>Set when the server answered but sent nothing to inspect.</summary>
+    public bool IsEmptyPage { get; set; }
 }

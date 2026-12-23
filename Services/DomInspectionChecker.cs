@@ -4,6 +4,7 @@ using AngleSharp.Dom;
 using AngleSharp.Html.Dom;
 using LinkSafetyChecker.Interfaces;
 using LinkSafetyChecker.Models;
+using LinkSafetyChecker.Security;
 using Microsoft.Extensions.Logging;
 
 namespace LinkSafetyChecker.Services;
@@ -39,7 +40,13 @@ public partial class DomInspectionChecker : IDomInspectionChecker
         "googlesyndication.com"
     };
 
-    [GeneratedRegex(@"^(?:https?:\/\/)?([a-zA-Z0-9][-a-zA-Z0-9]*\.[a-zA-Z]{2,})(?::\d+)?(?:\/.*)?$", RegexOptions.IgnoreCase)]
+    // TLDs that double as file extensions, so "README.md" is not mistaken for a website
+    private static readonly HashSet<string> FileExtensionTlds = ["md", "rs", "py", "sh", "pl", "ps", "ai", "cc", "zip", "mov"];
+
+    // javascript: links are common for menus and buttons. Only these hints suggest something is being hidden.
+    private static readonly string[] ScriptObfuscationHints = ["eval(", "atob(", "unescape(", "fromcharcode", "document.write", "%65%76%61%6c"];
+
+    [GeneratedRegex(@"^(?:https?:\/\/)?((?:[a-z0-9][-a-z0-9]*\.)+[a-z]{2,})(?::\d+)?(?:[\/?#].*)?$", RegexOptions.IgnoreCase)]
     private static partial Regex DomainLikeTextRegex();
 
     [GeneratedRegex(@"url=['""]?([^'"";]+)", RegexOptions.IgnoreCase)]
@@ -68,6 +75,7 @@ public partial class DomInspectionChecker : IDomInspectionChecker
 
             result.IsAnalyzed = true;
 
+            result.PasswordFieldsFound = document.QuerySelectorAll("input[type='password' i]").Length;
             InspectAnchors(document, baseUrl, result);
             InspectForms(document, baseUrl, result);
             InspectIframes(document, baseUrl, result);
@@ -105,9 +113,14 @@ public partial class DomInspectionChecker : IDomInspectionChecker
                 continue;
             }
 
+            var isScriptLink = href.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase);
+            if (isScriptLink && !ScriptObfuscationHints.Any(hint => href.Contains(hint, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
             // Flag obfuscated script execution in href
-            if (href.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase) ||
-                href.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            if (isScriptLink || href.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
             {
                 result.DeceptiveAnchorsFound++;
                 result.Findings.Add(new DomFinding
@@ -124,31 +137,57 @@ public partial class DomInspectionChecker : IDomInspectionChecker
 
             // Check for deceptive link text spoofing (e.g. Text says "paypal.com" but href points to "evil.com")
             var match = DomainLikeTextRegex().Match(text);
-            if (match.Success)
+            if (!match.Success ||
+                !Uri.TryCreate(baseUrl, href, out var resolvedHref) ||
+                (resolvedHref.Scheme != Uri.UriSchemeHttp && resolvedHref.Scheme != Uri.UriSchemeHttps))
             {
-                var apparentDomain = match.Groups[1].Value.ToLowerInvariant();
-
-                if (Uri.TryCreate(baseUrl, href, out var resolvedHref) &&
-                    (resolvedHref.Scheme == Uri.UriSchemeHttp || resolvedHref.Scheme == Uri.UriSchemeHttps))
-                {
-                    var actualHost = resolvedHref.Host.ToLowerInvariant();
-
-                    if (!IsSameOrSubdomain(apparentDomain, actualHost))
-                    {
-                        result.DeceptiveAnchorsFound++;
-                        result.Findings.Add(new DomFinding
-                        {
-                            FindingType = "DECEPTIVE_ANCHOR_SPOOFING",
-                            Severity = RiskSeverity.Critical,
-                            Title = "Deceptive Link Spoofing Detected",
-                            Description = $"Anchor text claims to link to '{apparentDomain}', but actual destination is '{actualHost}'.",
-                            ElementSnippet = anchor.OuterHtml.Length > 250 ? anchor.OuterHtml[..250] : anchor.OuterHtml,
-                            TargetUrl = resolvedHref.ToString()
-                        });
-                    }
-                }
+                continue;
             }
+
+            var apparentDomain = match.Groups[1].Value.ToLowerInvariant();
+            var actualHost = resolvedHref.IdnHost.ToLowerInvariant();
+            if (!LooksLikeWebsite(apparentDomain) || DomainHelper.IsSameSite(apparentDomain, actualHost))
+            {
+                continue;
+            }
+
+            var claimedBrand = BrandMatcher.GetOfficialBrand(apparentDomain);
+            if (claimedBrand != null && claimedBrand == BrandMatcher.GetOfficialBrand(actualHost))
+            {
+                continue; // e.g. "google.com" linking to google.co.za
+            }
+
+            // Sites often link a domain name to their own page about it (Wikipedia, directories).
+            // That only becomes a trap when the text poses as a brand's address and leads to a login.
+            var staysOnSite = DomainHelper.IsSameSite(baseUrl.IdnHost, actualHost);
+            var leadsToLogin = result.PasswordFieldsFound > 0 || BrandMatcher.IsLoginPath(resolvedHref);
+            if (staysOnSite && (claimedBrand == null || !leadsToLogin))
+            {
+                continue;
+            }
+
+            result.DeceptiveAnchorsFound++;
+            result.Findings.Add(new DomFinding
+            {
+                FindingType = claimedBrand != null ? "DECEPTIVE_ANCHOR_SPOOFING" : "MISMATCHED_ANCHOR_TEXT",
+                Severity = claimedBrand != null ? RiskSeverity.Critical : RiskSeverity.Medium,
+                Title = claimedBrand != null ? "Deceptive Link Spoofing Detected" : "Link Text Names a Different Website",
+                Description = $"Anchor text claims to link to '{apparentDomain}', but actual destination is '{actualHost}'.",
+                ElementSnippet = anchor.OuterHtml.Length > 250 ? anchor.OuterHtml[..250] : anchor.OuterHtml,
+                TargetUrl = resolvedHref.ToString()
+            });
         }
+    }
+
+    private static bool LooksLikeWebsite(string text)
+    {
+        if (!DomainHelper.HasKnownTld(text))
+        {
+            return false; // "Program.cs", "setup.exe"
+        }
+
+        var labels = text.Split('.');
+        return labels.Length > 2 || !FileExtensionTlds.Contains(labels[^1]);
     }
 
     private static void InspectForms(IDocument document, Uri baseUrl, DomInspectionResult result)
@@ -197,7 +236,7 @@ public partial class DomInspectionChecker : IDomInspectionChecker
                 var baseHost = baseUrl.Host.ToLowerInvariant();
 
                 // Credential form submitting to external domain
-                if ((hasPassword || hasCredentialInputs) && !IsSameOrSubdomain(baseHost, actionHost))
+                if ((hasPassword || hasCredentialInputs) && !DomainHelper.IsSameSite(baseHost, actionHost))
                 {
                     result.RiskyFormsFound++;
                     result.Findings.Add(new DomFinding
@@ -338,7 +377,7 @@ public partial class DomInspectionChecker : IDomInspectionChecker
             {
                 var targetUrl = match.Groups[1].Value;
                 if (Uri.TryCreate(baseUrl, targetUrl, out var resolvedTarget) &&
-                    !IsSameOrSubdomain(baseUrl.Host, resolvedTarget.Host))
+                    !DomainHelper.IsSameSite(baseUrl.Host, resolvedTarget.Host))
                 {
                     result.Findings.Add(new DomFinding
                     {
@@ -381,29 +420,15 @@ public partial class DomInspectionChecker : IDomInspectionChecker
         }
     }
 
-    private static bool IsSameOrSubdomain(string baseHost, string otherHost)
-    {
-        if (string.Equals(baseHost, otherHost, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (otherHost.EndsWith("." + baseHost, StringComparison.OrdinalIgnoreCase) ||
-            baseHost.EndsWith("." + otherHost, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return false;
-    }
-
     public static bool IsTrustedInstitutionalDomain(string host)
     {
         if (string.IsNullOrWhiteSpace(host)) return false;
-        var h = host.ToLowerInvariant();
-        return h.EndsWith(".edu") || h.Contains(".edu.") ||
-               h.EndsWith(".ac.za") || h.Contains(".ac.") ||
-               h.EndsWith(".gov") || h.Contains(".gov.") ||
-               h.EndsWith(".mil");
+
+        // Only suffixes that are really reserved count: "uct.ac.za" does, "paypal.gov.evil.top" does not
+        var suffix = DomainHelper.GetPublicSuffix(host, includePrivate: false);
+        if (suffix is "edu" or "gov" or "mil") return true;
+
+        var labels = suffix.Split('.');
+        return labels.Length > 1 && labels[0] is "edu" or "ac" or "gov" or "mil";
     }
 }

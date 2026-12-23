@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Security;
 using System.Text;
 using LinkSafetyChecker.Configuration;
@@ -120,6 +121,20 @@ public class SafeHttpClientService : ISafeHttpClientService, IDisposable
 
                 // Step 4: Stream response content safely up to MaxResponseSizeBytes
                 result.FinalUrl = currentUri.ToString();
+                if (response.IsSuccessStatusCode)
+                {
+                    var disposition = response.Content.Headers.ContentDisposition;
+                    var attachmentName = (disposition?.FileNameStar ?? disposition?.FileName)?.Trim('"');
+                    result.DownloadKind = DownloadClassifier.Classify(result.ContentType, attachmentName, currentUri.AbsolutePath);
+                    if (result.DownloadKind != DownloadKind.None)
+                    {
+                        // The headers already say what this is, so never pull the file itself onto the machine
+                        result.ContentLength = response.Content.Headers.ContentLength ?? 0;
+                        result.Success = true;
+                        return result;
+                    }
+                }
+
                 var contentLength = response.Content.Headers.ContentLength ?? 0;
                 if (contentLength > _settings.MaxResponseSizeBytes)
                 {
@@ -147,6 +162,13 @@ public class SafeHttpClientService : ISafeHttpClientService, IDisposable
                 }
 
                 result.ContentLength = totalRead;
+                if (DownloadClassifier.HasProgramSignature(memoryStream.GetBuffer().AsSpan(0, (int)memoryStream.Length), result.ContentType))
+                {
+                    result.DownloadKind = DownloadKind.Program;
+                    result.Success = true;
+                    return result;
+                }
+
                 memoryStream.Position = 0;
 
                 // Decode raw HTML text
@@ -159,7 +181,15 @@ public class SafeHttpClientService : ISafeHttpClientService, IDisposable
 
                 using var reader = new StreamReader(memoryStream, encoding);
                 result.HtmlContent = await reader.ReadToEndAsync(linkedCts.Token);
+                result.IsEmptyPage = string.IsNullOrWhiteSpace(result.HtmlContent);
                 result.Success = true;
+                return result;
+            }
+            catch (SecurityException secEx) when (secEx.InnerException is SocketException)
+            {
+                // The name does not resolve. That is a dead link, not an attack.
+                result.Success = false;
+                result.ErrorMessage = $"The website '{currentUri.Host}' could not be found (DNS lookup failed).";
                 return result;
             }
             catch (SecurityException secEx)

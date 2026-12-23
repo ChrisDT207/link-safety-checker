@@ -92,8 +92,15 @@ export default function App() {
         } else if (message.type === 'API_CONFIG_SAVED') {
           setIsSavingConfig(false);
           setApiConfig(message.data);
-          setSaveNotice({ success: true, message: 'Settings saved and updated in active memory!' });
-          setTimeout(() => setSaveNotice(null), 4000);
+          if (message.success) {
+            setSaveNotice({ success: true, message: 'Settings saved and updated in active memory!' });
+            setTimeout(() => setSaveNotice(null), 4000);
+          } else {
+            setSaveNotice({
+              success: false,
+              message: 'Could not save to disk. Your changes will be lost when the app closes.',
+            });
+          }
         } else if (message.type === 'TEST_API_KEY_RESULT') {
           const res = message.data;
           setTestStatus((prev) => ({
@@ -238,7 +245,10 @@ export default function App() {
     });
   };
 
+  const isUnverified = result?.safetyScore?.rating === 'Unverified';
+
   const getScoreColor = (score) => {
+    if (isUnverified) return '#64748b'; // Grey (Couldn't verify)
     if (score >= 85) return '#10b981'; // Green (Safe)
     if (score >= 50) return '#f59e0b'; // Amber (Suspicious)
     return '#ef4444'; // Red (Dangerous)
@@ -371,15 +381,15 @@ export default function App() {
                   className="score-number"
                   style={{ color: getScoreColor(result.safetyScore?.score ?? 100) }}
                 >
-                  {result.safetyScore?.score ?? 0}
-                  <span className="score-scale">/ 100</span>
+                  {isUnverified ? '?' : result.safetyScore?.score ?? 0}
+                  {!isUnverified && <span className="score-scale">/ 100</span>}
                 </div>
               </div>
               <div
                 className="score-badge"
                 style={{ backgroundColor: getScoreColor(result.safetyScore?.score ?? 100) }}
               >
-                {result.safetyScore?.rating?.toUpperCase() || 'UNKNOWN'}
+                {isUnverified ? "COULDN'T VERIFY" : result.safetyScore?.rating?.toUpperCase() || 'UNKNOWN'}
               </div>
             </div>
 
@@ -472,7 +482,11 @@ export default function App() {
                 ))}
               </div>
             ) : (
-              <p className="clean-notice">No deceptive links, phishing forms, or hidden iframes found.</p>
+              <p className="clean-notice">
+                {result.domInspection?.isAnalyzed
+                  ? 'No deceptive links, phishing forms, or hidden iframes found.'
+                  : 'There was no page content to inspect.'}
+              </p>
             )}
           </section>
 
@@ -556,7 +570,7 @@ export default function App() {
                       }}
                     >
                       {!rep.isChecked
-                        ? 'NOT CONFIGURED'
+                        ? 'NOT CHECKED'
                         : rep.threatType === 'UNKNOWN'
                         ? 'UNKNOWN'
                         : rep.isMalicious

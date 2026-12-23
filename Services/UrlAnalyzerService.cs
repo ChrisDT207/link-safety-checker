@@ -114,6 +114,12 @@ public class UrlAnalyzerService : IUrlAnalyzerService
                 ? parsedFinal
                 : initialUri;
 
+            // A short link can look harmless and still lead somewhere bad, so check the destination's URL too
+            if (finalUri != initialUri)
+            {
+                result.Heuristics.Merge(_heuristicChecker.Analyze(finalUri));
+            }
+
             // Step 3: Automated DOM Inspection if HTML is available
             if (fetchResult.Success && !string.IsNullOrEmpty(fetchResult.HtmlContent))
             {

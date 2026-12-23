@@ -9,5 +9,6 @@ public class DomInspectionResult
     public int RiskyFormsFound { get; set; }
     public int HiddenIframesFound { get; set; }
     public int HiddenInputsFound { get; set; }
+    public int PasswordFieldsFound { get; set; }
     public List<DomFinding> Findings { get; set; } = [];
 }
