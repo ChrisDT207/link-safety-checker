@@ -1,6 +1,4 @@
 using System.Net.Http.Json;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using LinkSafetyChecker.Configuration;
 using LinkSafetyChecker.Interfaces;
 using LinkSafetyChecker.Models;
@@ -11,16 +9,19 @@ namespace LinkSafetyChecker.Services;
 public class ApiConfigurationService : IApiConfigurationService
 {
     private readonly ApiKeysConfig _config;
+    private readonly IApiKeyStore _keyStore;
     private readonly HttpClient _httpClient;
     private readonly ILogger<ApiConfigurationService> _logger;
     private readonly object _lock = new();
 
     public ApiConfigurationService(
         ApiKeysConfig config,
+        IApiKeyStore keyStore,
         HttpClient httpClient,
         ILogger<ApiConfigurationService> logger)
     {
         _config = config;
+        _keyStore = keyStore;
         _httpClient = httpClient;
         _logger = logger;
 
@@ -95,7 +96,7 @@ public class ApiConfigurationService : IApiConfigurationService
         }
     }
 
-    public async Task<bool> SaveConfigAsync(SaveApiConfigRequest request)
+    public Task<bool> SaveConfigAsync(SaveApiConfigRequest request)
     {
         lock (_lock)
         {
@@ -118,10 +119,18 @@ public class ApiConfigurationService : IApiConfigurationService
             {
                 _config.WhoisXml = SanitizeKey(request.WhoisXmlKey);
             }
-        }
 
-        // Persist to appsettings.json dynamically on disk
-        return await PersistToAppSettingsAsync();
+            try
+            {
+                _keyStore.Save(_config);
+                return Task.FromResult(true);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to save API configuration.");
+                return Task.FromResult(false);
+            }
+        }
     }
 
     public async Task<TestApiKeyResponse> TestKeyAsync(TestApiKeyRequest request, CancellationToken cancellationToken = default)
@@ -273,62 +282,6 @@ public class ApiConfigurationService : IApiConfigurationService
             Provider = "GoogleSafeBrowsing",
             StatusMessage = $"Google Safe Browsing responded with HTTP {(int)response.StatusCode} ({response.ReasonPhrase})."
         };
-    }
-
-    private async Task<bool> PersistToAppSettingsAsync()
-    {
-        var targetPaths = new List<string>
-        {
-            Path.Combine(AppContext.BaseDirectory, "appsettings.json"),
-            Path.Combine(Directory.GetCurrentDirectory(), "appsettings.json")
-        }.Distinct();
-
-        var success = false;
-
-        foreach (var path in targetPaths)
-        {
-            try
-            {
-                JsonNode root;
-                if (File.Exists(path))
-                {
-                    var text = await File.ReadAllTextAsync(path);
-                    root = JsonNode.Parse(text) ?? new JsonObject();
-                }
-                else
-                {
-                    root = new JsonObject();
-                }
-
-                if (root["ApiKeys"] == null)
-                {
-                    root["ApiKeys"] = new JsonObject();
-                }
-
-                var apiKeysNode = root["ApiKeys"]!;
-                lock (_lock)
-                {
-                    apiKeysNode["VirusTotal"] = _config.VirusTotal;
-                    apiKeysNode["VirusTotalEnabled"] = _config.VirusTotalEnabled;
-                    apiKeysNode["GoogleSafeBrowsing"] = _config.GoogleSafeBrowsing;
-                    apiKeysNode["GoogleSafeBrowsingEnabled"] = _config.GoogleSafeBrowsingEnabled;
-                    apiKeysNode["WhoisXml"] = _config.WhoisXml;
-                }
-
-                var options = new JsonSerializerOptions { WriteIndented = true };
-                var updatedJson = root.ToJsonString(options);
-                await File.WriteAllTextAsync(path, updatedJson);
-
-                _logger.LogInformation("Persisted updated API configuration to: {Path}", path);
-                success = true;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to persist API configuration to {Path}", path);
-            }
-        }
-
-        return success;
     }
 
     public static string MaskKey(string key)

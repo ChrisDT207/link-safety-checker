@@ -56,17 +56,9 @@ The single-file executable is accessible immediately from either of these locati
 No terminal commands or dev servers required! Simply double-click it.
 
 ### 2. (Optional) Configuring API Keys
-Copy `appsettings.example.json` to `appsettings.json` (or edit `publish\appsettings.json`):
-```json
-{
-  "ApiKeys": {
-    "GoogleSafeBrowsing": "YOUR_GOOGLE_SAFE_BROWSING_API_KEY",
-    "VirusTotal": "YOUR_VIRUSTOTAL_API_KEY",
-    "WhoisXml": "YOUR_OPTIONAL_WHOISXML_KEY"
-  }
-}
-```
-*Note: `appsettings.json` is automatically ignored by `.gitignore` to keep your credentials safe.*
+Open **Configure APIs** in the app, paste your key and save.
+
+Keys are encrypted with Windows DPAPI and stored in `%LOCALAPPDATA%\LinkSafetyChecker\api-keys.json`, so only your Windows account on this PC can read them. If an older version left keys in an `appsettings.json` beside the app, they are moved there and blanked at the next start.
 
 Alternatively, set environment variables:
 - `URLCHECKER_GOOGLE_SAFE_BROWSING_KEY`

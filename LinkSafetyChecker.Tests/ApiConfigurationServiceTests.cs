@@ -24,7 +24,7 @@ public class ApiConfigurationServiceTests
         };
 
         _httpClient = new HttpClient();
-        _service = new ApiConfigurationService(_config, _httpClient, NullLogger<ApiConfigurationService>.Instance);
+        _service = new ApiConfigurationService(_config, new InMemoryKeyStore(), _httpClient, NullLogger<ApiConfigurationService>.Instance);
     }
 
     [Fact]
@@ -129,7 +129,7 @@ public class ApiConfigurationServiceTests
     public async Task TestKeyAsync_ReturnsError_WhenKeyIsEmpty()
     {
         var emptyConfig = new ApiKeysConfig();
-        var emptyService = new ApiConfigurationService(emptyConfig, _httpClient, NullLogger<ApiConfigurationService>.Instance);
+        var emptyService = new ApiConfigurationService(emptyConfig, new InMemoryKeyStore(), _httpClient, NullLogger<ApiConfigurationService>.Instance);
 
         var request = new TestApiKeyRequest
         {

@@ -9,7 +9,7 @@ namespace LinkSafetyChecker.Services.Reputation;
 
 public class WhoisChecker : IReputationApiChecker
 {
-    private readonly string _apiKey;
+    private readonly ApiKeysConfig _apiKeys;
     private readonly HttpClient _httpClient;
     private readonly ILogger<WhoisChecker> _logger;
 
@@ -23,9 +23,7 @@ public class WhoisChecker : IReputationApiChecker
     {
         _httpClient = httpClient;
         _logger = logger;
-        _apiKey = !string.IsNullOrWhiteSpace(apiKeys.WhoisXml)
-            ? apiKeys.WhoisXml
-            : Environment.GetEnvironmentVariable("URLCHECKER_WHOISXML_KEY") ?? string.Empty;
+        _apiKeys = apiKeys;
     }
 
     public async Task<ReputationResult> CheckAsync(Uri uri, CancellationToken cancellationToken = default)
@@ -48,8 +46,11 @@ public class WhoisChecker : IReputationApiChecker
         try
         {
             // If WhoisXml key provided, use their REST endpoint, otherwise use open RDAP
-            string requestUrl = !string.IsNullOrWhiteSpace(_apiKey)
-                ? $"https://www.whoisxmlapi.com/whoisserver/WhoisService?apiKey={_apiKey}&domainName={domain}&outputFormat=JSON"
+            var apiKey = !string.IsNullOrWhiteSpace(_apiKeys.WhoisXml)
+                ? _apiKeys.WhoisXml
+                : Environment.GetEnvironmentVariable("URLCHECKER_WHOISXML_KEY") ?? string.Empty;
+            string requestUrl = !string.IsNullOrWhiteSpace(apiKey)
+                ? $"https://www.whoisxmlapi.com/whoisserver/WhoisService?apiKey={apiKey}&domainName={domain}&outputFormat=JSON"
                 : $"https://rdap.org/domain/{domain}";
 
             using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl);

@@ -46,14 +46,15 @@ public class DesktopIpcHandler : IDesktopIpcHandler
             return;
         }
 
-        _logger.LogInformation("Processing IPC message: {Summary}", message.Length > 120 ? message[..120] + "..." : message);
-
         Task.Run(async () =>
         {
             try
             {
                 var root = JsonNode.Parse(message);
                 var type = root?["type"]?.ToString();
+
+                // Log only the type: messages can contain API keys
+                _logger.LogInformation("Processing IPC message: {Type}", type);
 
                 if (string.Equals(type, "ANALYZE_URL", StringComparison.OrdinalIgnoreCase))
                 {

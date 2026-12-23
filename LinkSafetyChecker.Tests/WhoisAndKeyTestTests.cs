@@ -55,7 +55,7 @@ public class WhoisAndKeyTestTests
     public async Task TestKey_AnswersWithTheProviderIdTheUiAskedFor(string provider, HttpStatusCode status)
     {
         var service = new ApiConfigurationService(
-            new ApiKeysConfig(), new HttpClient(new StubHandler(status)), NullLogger<ApiConfigurationService>.Instance);
+            new ApiKeysConfig(), new InMemoryKeyStore(), new HttpClient(new StubHandler(status)), NullLogger<ApiConfigurationService>.Instance);
 
         var response = await service.TestKeyAsync(new TestApiKeyRequest { Provider = provider, Key = "some-test-key" });
 

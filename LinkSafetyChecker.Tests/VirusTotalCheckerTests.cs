@@ -35,7 +35,7 @@ public class VirusTotalCheckerTests
             VirusTotalEnabled = true
         };
 
-        var configService = new ApiConfigurationService(config, new HttpClient(), NullLogger<ApiConfigurationService>.Instance);
+        var configService = new ApiConfigurationService(config, new InMemoryKeyStore(), new HttpClient(), NullLogger<ApiConfigurationService>.Instance);
 
         var testHandler = new TestHttpMessageHandler(req =>
         {
@@ -80,7 +80,7 @@ public class VirusTotalCheckerTests
             VirusTotalEnabled = true
         };
 
-        var configService = new ApiConfigurationService(config, new HttpClient(), NullLogger<ApiConfigurationService>.Instance);
+        var configService = new ApiConfigurationService(config, new InMemoryKeyStore(), new HttpClient(), NullLogger<ApiConfigurationService>.Instance);
 
         var testHandler = new TestHttpMessageHandler(req =>
         {
@@ -122,7 +122,7 @@ public class VirusTotalCheckerTests
             VirusTotalEnabled = true
         };
 
-        var configService = new ApiConfigurationService(config, new HttpClient(), NullLogger<ApiConfigurationService>.Instance);
+        var configService = new ApiConfigurationService(config, new InMemoryKeyStore(), new HttpClient(), NullLogger<ApiConfigurationService>.Instance);
 
         var testHandler = new TestHttpMessageHandler(req =>
         {
@@ -165,7 +165,7 @@ public class VirusTotalCheckerTests
             VirusTotalEnabled = false
         };
 
-        var configService = new ApiConfigurationService(config, new HttpClient(), NullLogger<ApiConfigurationService>.Instance);
+        var configService = new ApiConfigurationService(config, new InMemoryKeyStore(), new HttpClient(), NullLogger<ApiConfigurationService>.Instance);
         var checker = new VirusTotalChecker(configService, new HttpClient(), NullLogger<VirusTotalChecker>.Instance);
 
         var result = await checker.CheckAsync(new Uri("https://example.com"));

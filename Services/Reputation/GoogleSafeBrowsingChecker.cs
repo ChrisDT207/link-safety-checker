@@ -44,7 +44,7 @@ public class GoogleSafeBrowsingChecker : IReputationApiChecker
         if (!IsConfigured)
         {
             result.IsChecked = false;
-            result.StatusMessage = "Skipped (API Key not configured in appsettings.json or environment)";
+            result.StatusMessage = "Skipped (no API key saved. Add one under Configure APIs)";
             return result;
         }
 

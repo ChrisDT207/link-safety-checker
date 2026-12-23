@@ -34,11 +34,29 @@ public static class ServiceCollectionExtensions
         {
             client.Timeout = TimeSpan.FromSeconds(10);
         });
+        services.AddSingleton<IApiKeyStore>(sp => new EncryptedApiKeyStore(
+            EncryptedApiKeyStore.DefaultDirectory,
+            sp.GetRequiredService<ILogger<EncryptedApiKeyStore>>()));
         services.AddSingleton<IApiConfigurationService, ApiConfigurationService>(sp =>
-            new ApiConfigurationService(
-                sp.GetRequiredService<ApiKeysConfig>(),
+        {
+            var config = sp.GetRequiredService<ApiKeysConfig>();
+            var store = sp.GetRequiredService<IApiKeyStore>();
+            var logger = sp.GetRequiredService<ILogger<ApiConfigurationService>>();
+
+            // Every place an older version may have left keys in plain text
+            PlainTextKeyMigrator.LoadAndMigrate(config, store,
+            [
+                Path.Combine(AppContext.BaseDirectory, "appsettings.json"),
+                Path.Combine(AppContext.BaseDirectory, "appsettings.local.json"),
+                Path.Combine(Directory.GetCurrentDirectory(), "appsettings.json")
+            ], logger);
+
+            return new ApiConfigurationService(
+                config,
+                store,
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(ApiConfigurationService)),
-                sp.GetRequiredService<ILogger<ApiConfigurationService>>()));
+                logger);
+        });
 
         // External reputation checkers
         services.AddHttpClient<GoogleSafeBrowsingChecker>(client =>
